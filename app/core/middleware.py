@@ -99,3 +99,30 @@ class BodyLimitMiddleware:
         await send({"type": "http.response.start", "status": status,
                     "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+class InFlightLimitMiddleware:
+    """Load shedding: at most ``limit`` requests being handled per worker; the next one gets an immediate 503 + Retry-After
+    instead of joining an unbounded queue (found by the ramp test: without it p95 grew to 12 s at 400 callers and nothing was
+    ever refused). Probes and /metrics are exempt so a saturated worker still answers its health checks."""
+
+    EXEMPT = ("/health", "/ready", "/metrics")
+
+    def __init__(self, app: ASGIApp, limit: int):
+        self.app, self.limit, self.in_flight = app, limit, 0
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] in self.EXEMPT or self.limit <= 0:
+            return await self.app(scope, receive, send)
+        if self.in_flight >= self.limit:
+            metrics.SHED.inc()
+            body = json.dumps({"error": {"code": "busy", "message": "server is at its concurrency limit; retry shortly"}}).encode()
+            await send({"type": "http.response.start", "status": 503, "headers": [
+                (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), (b"retry-after", b"1")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        self.in_flight += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.in_flight -= 1

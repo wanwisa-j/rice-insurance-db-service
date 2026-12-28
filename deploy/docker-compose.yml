@@ -12,6 +12,8 @@ x-api: &api
     SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-token}
     ALLOW_DB_WRITE: ${ALLOW_DB_WRITE:-1}      # MOCK stack only. The real platform stays 0 until the owner agrees.
     WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    BULKHEAD_WAIT_SECONDS: ${BULKHEAD_WAIT_SECONDS:-2}
+    MAX_IN_FLIGHT_REQUESTS: ${MAX_IN_FLIGHT_REQUESTS:-25}
     RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-20}   # per client per worker; 0 = off (capacity tests only)
   depends_on:
     source-db: { condition: service_healthy }

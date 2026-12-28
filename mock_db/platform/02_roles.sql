@@ -5,8 +5,10 @@ GRANT CONNECT ON DATABASE platform TO platform_ingest;
 GRANT USAGE ON SCHEMA rice_insurance TO platform_ingest;
 GRANT USAGE ON SCHEMA public TO platform_ingest;
 
+-- rnr is never deleted by the service (the RNR pipeline upserts only): no DELETE there.
+GRANT SELECT, INSERT, UPDATE ON rice_insurance.rnr TO platform_ingest;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-  rice_insurance.agriculturist_registration, rice_insurance.farmer_info, rice_insurance.rnr,
+  rice_insurance.agriculturist_registration, rice_insurance.farmer_info,
   rice_insurance.flood_observations, rice_insurance.flood_events, rice_insurance.flood_summary,
   rice_insurance.drought_plots, rice_insurance.drought_summary, rice_insurance.drought_feature
 TO platform_ingest;

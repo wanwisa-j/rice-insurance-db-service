@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+import asyncpg
 import pytest
 
 from app.common.errors import Busy, PlatformUnavailable, RateLimited, SourceUnavailable
@@ -179,3 +180,26 @@ class TestWriteGate:
         monkeypatch.setenv("ALLOW_DB_WRITE", "1")
         assert db_write_allowed() is True
         require_write_allowed()
+
+
+class TestRawDriverErrors:
+    """asyncpg errors raised at connect time are not wrapped by SQLAlchemy: a restarting database must be a 503, not a 500."""
+
+    @pytest.mark.parametrize("exc", [asyncpg.CannotConnectNowError("starting up"), asyncpg.ConnectionDoesNotExistError("gone"),
+                                     ConnectionRefusedError(111, "refused"), asyncio.TimeoutError()])
+    async def test_reader_and_writer_convert_them(self, exc):
+        from app.core.config import Settings
+        from app.pipeline.platform_writer import PlatformWriter
+        from app.pipeline.source_reader import SourceReader
+        s = Settings(env="test")
+        for cls, err in ((SourceReader, SourceUnavailable), (PlatformWriter, PlatformUnavailable)):
+            br = CircuitBreaker("x", threshold=2, reset_seconds=30, error_cls=err)
+            obj = cls(None, s, br)
+
+            async def boom():
+                raise exc
+            with pytest.raises(err):
+                await obj._call(boom)
+            with pytest.raises(err):
+                await obj._call(boom)
+            assert br.state == "open"            # and repeated failures open the breaker

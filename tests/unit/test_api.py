@@ -416,6 +416,7 @@ class TestConcurrency:
         settings, ctx, reader, writer = stack
         from app.core.resilience import Bulkhead
         ctx.payload_slots = ctx.service.payload_slots = Bulkhead("payload_writes", 3, 5.0)
+        settings.max_in_flight_requests = 0          # this test is about the bulkhead, not the in-flight cap (default 25 < 30 callers)
         writer.delay = 0.05
         def one(i):
             r = {k: v for k, v in reg_row(i).items() if v is not None}
@@ -522,3 +523,26 @@ class TestPayload:
         assert d == {"table": "agriculturist_registration", "year_ad": "2026", "province_name": "อ่างทอง", "source_rows": 120,
                      "platform_rows": 120, "difference": 0, "in_sync": True}
         assert (await client.get("/api/v1/tables/agriculturist_registration/compare", params={"year_ad": "2027", "province_name": "x"})).status_code == 422
+
+
+class TestLoadShedding:
+    async def test_requests_beyond_the_in_flight_limit_get_an_immediate_503(self, stack):
+        settings, ctx, reader, writer = stack
+        settings.max_in_flight_requests = 3
+        reader.delay = 0.3
+        async with make_client(ctx, settings) as c:
+            rs = await asyncio.gather(*(c.get("/api/v1/tables/agriculturist_registration/compare",
+                                              params={"year_ad": "2026", "province_name": "อ่างทอง"}) for _ in range(12)))
+            codes = sorted(r.status_code for r in rs)
+            assert codes.count(200) == 3 and codes.count(503) == 9
+            assert all(r.headers["retry-after"] == "1" and r.json()["error"]["code"] == "busy" for r in rs if r.status_code == 503)
+            assert (await c.get("/health")).status_code == 200            # probes are never shed
+            ok = await c.get("/api/v1/tables/agriculturist_registration/compare", params={"year_ad": "2026", "province_name": "อ่างทอง"})
+            assert ok.status_code == 200                                   # and the worker recovers at once
+
+    async def test_limit_can_be_switched_off(self, stack):
+        settings, ctx, *_ = stack
+        settings.max_in_flight_requests = 0
+        async with make_client(ctx, settings) as c:
+            rs = await asyncio.gather(*(c.get("/api/v1/tables") for _ in range(100)))
+            assert all(r.status_code == 200 for r in rs)

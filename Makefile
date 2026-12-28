@@ -2,7 +2,7 @@ COMPOSE = docker compose -f deploy/docker-compose.yml
 PY = .venv/bin/python
 N ?= 3
 
-.PHONY: load-capacity lb-restart help venv mock-up mock-down mock-reset seed up down scale ps logs test test-unit test-all load smoke
+.PHONY: load-capacity load-capacity-up lb-restart help venv mock-up mock-down mock-reset seed up down scale ps logs test test-unit test-all load smoke
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/'
@@ -53,6 +53,9 @@ smoke:                ## ten calls through the load balancer: shows which replic
 
 load:                 ## load test with the protections ON: shows the rate limiters answering 429 to one noisy client
 	$(PY) scripts/load_test.py
+
+load-capacity-up:    ## restart with rate limits OFF (for spike/ramp/soak); `make up` restores the protections
+	RATE_LIMIT_PER_SECOND=0 NGINX_CONF=nginx.loadtest.conf $(MAKE) --no-print-directory up N=$(N)
 
 load-capacity:        ## restart with rate limits off (nginx.loadtest.conf, RATE_LIMIT_PER_SECOND=0), load test, restore
 	RATE_LIMIT_PER_SECOND=0 NGINX_CONF=nginx.loadtest.conf $(MAKE) --no-print-directory up N=$(N)

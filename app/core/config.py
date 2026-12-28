@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     max_delete_ratio: float = 0.20          # mirror mode refuses to delete more than this share of a scope
     max_concurrent_runs: int = 2            # sync runs per replica; excess waits, then gets 503 + Retry-After
     max_concurrent_payload_writes: int = 3  # direct payload writes per worker (each holds a lock + a write connection)
-    bulkhead_wait_seconds: float = 5.0
+    bulkhead_wait_seconds: float = 2.0
+    max_in_flight_requests: int = 25        # per worker; beyond it a request gets an immediate 503 (0 = off)
     rate_limit_per_second: float = 20.0     # per client, per replica
     rate_limit_burst: int = 40
 

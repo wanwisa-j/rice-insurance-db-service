@@ -9,4 +9,4 @@ USER app
 EXPOSE 8000
 # one process per worker; replicas (compose --scale) give the horizontal part, see docs/load-balancing.md
 ENV WEB_CONCURRENCY=2
-CMD ["sh", "-c", "exec uvicorn app.main:app_factory --factory --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --no-access-log"]
+CMD ["sh", "-c", "exec uvicorn app.main:app_factory --factory --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY} --no-access-log --timeout-keep-alive 75"]

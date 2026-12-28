@@ -7,6 +7,7 @@ import json
 from datetime import date
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 
+import asyncpg
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -84,7 +85,8 @@ class SourceReader:
         except PoolTimeout:
             self.breaker.cancel_trial()
             raise Busy("source connection pool is exhausted", headers={"Retry-After": "2"}) from None
-        except (OperationalError, InterfaceError, OSError, asyncio.TimeoutError) as e:
+        except (OperationalError, InterfaceError, OSError, asyncio.TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as e:
+            # asyncpg errors that reach here unwrapped happen at connect time (e.g. CannotConnectNowError while Postgres starts up)
             self.breaker.record_failure()
             raise SourceUnavailable("rice database is unavailable", details=type(e).__name__) from None
         except DBAPIError as e:

@@ -16,3 +16,4 @@ RUN_SECONDS = Histogram("ingest_run_seconds", "Ingest run duration", ["table"], 
 BREAKER_OPEN = Gauge("circuit_breaker_open", "1 when the breaker is not closed", ["name"], registry=REGISTRY)
 BULKHEAD_IN_FLIGHT = Gauge("bulkhead_in_flight", "Holders of a bulkhead", ["name"], registry=REGISTRY)
 BULKHEAD_WAITING = Gauge("bulkhead_waiting", "Callers waiting for a bulkhead", ["name"], registry=REGISTRY)
+SHED = Counter("requests_shed_total", "Requests refused with 503 because the worker was at its in-flight limit", registry=REGISTRY)

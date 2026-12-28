@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Sequence, TypeVar
 
+import asyncpg
 from sqlalchemy import text
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -126,7 +127,7 @@ class PlatformWriter:
         except PoolTimeout:
             self.breaker.cancel_trial()
             raise Busy("platform connection pool is exhausted", headers={"Retry-After": "2"}) from None
-        except (OperationalError, InterfaceError, OSError, asyncio.TimeoutError) as e:
+        except (OperationalError, InterfaceError, OSError, asyncio.TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as e:
             if sqlstate(e) in RETRYABLE:           # lock/deadlock trouble is contention, not a dead database
                 self.breaker.cancel_trial()
                 raise

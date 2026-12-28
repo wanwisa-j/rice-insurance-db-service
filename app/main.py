@@ -15,7 +15,7 @@ from app.common.log import log, setup_logging
 from app.core.config import Settings, get_settings
 from app.core.context import Context, build_context
 from app.core.gate import db_write_allowed
-from app.core.middleware import BodyLimitMiddleware, RequestMetaMiddleware
+from app.core.middleware import BodyLimitMiddleware, InFlightLimitMiddleware, RequestMetaMiddleware
 
 
 def _error(status: int, code: str, message: str, details=None, headers=None) -> JSONResponse:
@@ -43,6 +43,7 @@ def create_app(settings: Settings | None = None, context: Context | None = None)
     app = FastAPI(title="Rice Insurance DB Service", version="0.1.0", lifespan=lifespan,
                   description="Buffer between the rice-insurance DB and the platform DB: validates, guards and upserts.")
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
+    app.add_middleware(InFlightLimitMiddleware, limit=settings.max_in_flight_requests)
     app.add_middleware(RequestMetaMiddleware, instance_id=settings.instance_id)
     app.include_router(health_api.router)
     app.include_router(ingest_api.router)
