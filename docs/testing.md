@@ -18,6 +18,13 @@ make load           # load test with protections ON (shows 429s)      make load-
 
 `frozen_today` pins "today" to 2026-12-28 so the 2027 tests do not rot; the write gate is closed by default in every test.
 
+## Playground (no install)
+
+`http://localhost:18080/playground/` is a single static page (no CDN, same origin as the API) that loads `postman/*.collection.json`:
+pick a request, edit it, **Send**; the green/red badge compares the status with the collection's expectation; **Run** next to a
+folder sends the whole folder; **Fire** sends the selected request N times at a chosen concurrency and shows req/s, p50/p95,
+status codes and which replica answered. From another machine use `http://<server-ip>:18080/playground/`.
+
 ## Postman
 
 1. Import `postman/rice-insurance-db-service.postman_collection.json` and `postman/rice-ingest-local.postman_environment.json`.

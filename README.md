@@ -45,7 +45,7 @@ curl -s $H localhost:18080/api/v1/sync/agriculturist_registration -d '{"year_ad"
 # -> 422 invalid_request: year_ad 2027 is outside the accepted range 2020..2026
 ```
 
-Interactive docs: `http://localhost:18080/docs`. Postman: import `postman/` (see [docs/testing.md](docs/testing.md)).
+**Postman-style UI with nothing to install:** open `http://localhost:18080/playground/` (the same 37 requests as the Postman collection, response viewer, expected-status check, folder runner, and a "fire N at once" button that shows which replica answered). Swagger: `/docs`. Real Postman: import `postman/` (see [docs/testing.md](docs/testing.md)).
 
 ## API
 
@@ -103,6 +103,7 @@ app/core/          config · db engines · resilience (breaker, bulkhead, rate l
 mock_db/           DDL for both mock databases (source permissive and dirty; platform strict, partitioned, least-privilege)
 scripts/           seed_source.py · load_test.py · gen_postman.py · run_collection.py
 tests/unit         313 tests, no database      tests/integration   19 tests on the mock DBs
+playground/        index.html: the no-install request runner served by nginx at /playground/
 deploy/            Dockerfile · compose (2 DBs + replicas + nginx) · nginx confs
 docs/              architecture · load-balancing · testing · open-questions
 ```

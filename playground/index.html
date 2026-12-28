@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rice Ingest Playground</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#17202a;--mute:#66707c;--line:#dde1e6;--accent:#0b7a6b;--ok:#17803d;--bad:#c0392b;--warn:#b7791f;--code:#f0f2f5}
+@media (prefers-color-scheme:dark){:root{--bg:#14181c;--panel:#1c2127;--ink:#e6e9ec;--mute:#9aa4af;--line:#2d343c;--accent:#3dc2ad;--ok:#4cc27a;--bad:#ff7b6b;--warn:#e0b04c;--code:#12161a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Sarabun,sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:15px;margin:0;font-weight:650}
+header label{display:flex;gap:6px;align-items:center;color:var(--mute);font-size:12px}
+header input{padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:240px;font:12px ui-monospace,Menlo,monospace}
+header input.small{width:130px}
+main{display:grid;grid-template-columns:300px 1fr;height:calc(100vh - 51px)}
+nav{overflow:auto;border-right:1px solid var(--line);background:var(--panel);padding:8px}
+nav .folder{margin:10px 6px 4px;font-weight:650;font-size:12px;color:var(--mute);display:flex;justify-content:space-between;align-items:center}
+nav .folder button{font-size:11px;padding:2px 8px}
+nav .item{display:flex;gap:8px;align-items:center;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:13px}
+nav .item:hover{background:var(--bg)}nav .item.sel{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.m{font:600 10px ui-monospace,monospace;width:34px;color:var(--accent)}.m.POST{color:var(--warn)}.m.GET{color:var(--ok)}
+nav .dot{margin-left:auto;width:8px;height:8px;border-radius:50%;background:transparent;flex:none}
+nav .dot.pass{background:var(--ok)}nav .dot.fail{background:var(--bad)}
+section{overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;gap:8px}
+.bar select,.bar input{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:13px ui-monospace,Menlo,monospace}
+.bar input{flex:1}
+button{padding:7px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer;font:inherit}
+button:hover{border-color:var(--accent)}button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+textarea{width:100%;min-height:120px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--code);color:var(--ink);font:12px/1.5 ui-monospace,Menlo,monospace;resize:vertical}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+h3{margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.badges{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.badge{padding:2px 9px;border-radius:99px;font:600 12px ui-monospace,monospace;background:var(--code)}
+.badge.s2{color:var(--ok)}.badge.s4{color:var(--warn)}.badge.s5{color:var(--bad)}.badge.inst{color:var(--accent)}
+.badge.pass{background:var(--ok);color:#fff}.badge.fail{background:var(--bad);color:#fff}
+pre{margin:0;padding:10px;background:var(--code);border-radius:6px;overflow:auto;max-height:46vh;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left}
+.bars div{display:flex;gap:8px;align-items:center;margin:3px 0;font:12px ui-monospace,monospace}
+.bars i{display:block;height:12px;background:var(--accent);border-radius:3px}
+.hint{color:var(--mute);font-size:12px}
+@media (max-width:800px){main{grid-template-columns:1fr;height:auto}nav{max-height:240px}.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rice Ingest Playground</h1>
+  <label>baseUrl <input id="baseUrl" class="small" style="width:210px"></label>
+  <label>token <input id="token" class="small" value="dev-token"></label>
+  <span class="hint" id="status">loading collection…</span>
+</header>
+<main>
+  <nav id="tree"></nav>
+  <section>
+    <div class="bar">
+      <select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select>
+      <input id="url" spellcheck="false">
+      <button class="primary" id="send">Send</button>
+    </div>
+    <div class="cols">
+      <div><h3>Headers</h3><textarea id="headers" style="min-height:90px" spellcheck="false"></textarea></div>
+      <div><h3>Body (JSON)</h3><textarea id="body" spellcheck="false"></textarea></div>
+    </div>
+    <div class="card">
+      <h3>Response</h3>
+      <div class="badges" id="badges"><span class="hint">Pick a request on the left and press Send.</span></div>
+      <pre id="resp"></pre>
+    </div>
+    <div class="cols">
+      <div class="card">
+        <h3>Concurrency: fire this request many times at once</h3>
+        <div class="bar" style="margin-bottom:8px">
+          <input id="burstN" type="number" value="60" min="1" max="500" style="flex:0 0 90px"> <span class="hint" style="align-self:center">requests,</span>
+          <input id="burstC" type="number" value="20" min="1" max="200" style="flex:0 0 90px"> <span class="hint" style="align-self:center">at a time</span>
+          <button id="burst">Fire</button>
+        </div>
+        <div id="burstOut" class="hint">Shows which replica answered each call, the status codes and latency. Use a dry-run or GET request.</div>
+      </div>
+      <div class="card">
+        <h3>Folder run</h3>
+        <div id="runOut" class="hint">Use the “Run” button next to a folder name to send every request in it and check the expected status codes.</div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+var vars = {baseUrl: location.origin, token: 'dev-token', cursor: ''};
+var collection = null, current = null, results = {};
+var $ = function (id) { return document.getElementById(id); };
+
+function sub(s) { return String(s).replace(/\{\{(\w+)\}\}/g, function (m, k) { return vars[k] !== undefined ? vars[k] : m; }); }
+function expected(item) {
+  var script = (item.event || []).map(function (e) { return e.script.exec.join('\n'); }).join('\n');
+  var m = script.match(/to\.have\.status\((\d+)\)/);
+  return {status: m ? parseInt(m[1], 10) : null, setsCursor: script.indexOf('collectionVariables.set("cursor"') >= 0};
+}
+function flatten(items, out, folder) {
+  items.forEach(function (it) {
+    if (it.item) { flatten(it.item, out, it.name); } else { it._folder = folder; out.push(it); }
+  });
+  return out;
+}
+
+function renderTree() {
+  var tree = $('tree'); tree.innerHTML = '';
+  collection.item.forEach(function (f) {
+    var h = document.createElement('div'); h.className = 'folder';
+    h.innerHTML = '<span></span>'; h.firstChild.textContent = f.name;
+    var b = document.createElement('button'); b.textContent = 'Run';
+    b.onclick = function () { runFolder(f); }; h.appendChild(b); tree.appendChild(h);
+    f.item.forEach(function (it) {
+      var d = document.createElement('div'); d.className = 'item'; d.id = 'it-' + it._id;
+      d.innerHTML = '<span class="m ' + it.request.method + '">' + it.request.method + '</span><span></span><span class="dot"></span>';
+      d.children[1].textContent = it.name;
+      d.onclick = function () { select(it); };
+      tree.appendChild(d);
+    });
+  });
+}
+
+function select(it) {
+  current = it;
+  document.querySelectorAll('nav .item').forEach(function (e) { e.classList.remove('sel'); });
+  $('it-' + it._id).classList.add('sel');
+  var r = it.request;
+  $('method').value = r.method;
+  $('url').value = r.url.raw;
+  $('headers').value = r.header.filter(function (h) { return h.key !== 'Content-Type'; }).map(function (h) { return h.key + ': ' + h.value; }).join('\n');
+  $('body').value = r.body ? r.body.raw : '';
+}
+
+function buildRequest() {
+  var headers = {};
+  $('headers').value.split('\n').forEach(function (l) {
+    var i = l.indexOf(':'); if (i > 0) { headers[sub(l.slice(0, i).trim())] = sub(l.slice(i + 1).trim()); }
+  });
+  var method = $('method').value, body = $('body').value;
+  var opt = {method: method, headers: headers};
+  if (method !== 'GET' && body) { headers['Content-Type'] = 'application/json'; opt.body = sub(body); }
+  return {url: sub($('url').value), opt: opt};
+}
+
+function fmt(text) { try { return JSON.stringify(JSON.parse(text), null, 2); } catch (e) { return text; } }
+
+async function fire(req) {
+  var t = performance.now();
+  try {
+    var r = await fetch(req.url, req.opt);
+    var text = await r.text();
+    return {ok: true, status: r.status, ms: performance.now() - t, text: text, headers: r.headers};
+  } catch (e) {
+    return {ok: false, status: 0, ms: performance.now() - t, text: String(e), headers: new Headers()};
+  }
+}
+
+async function send() {
+  if (!current) { return; }
+  var res = await fire(buildRequest());
+  show(res, current);
+  mark(current, res);
+}
+
+function mark(it, res) {
+  var exp = expected(it);
+  var pass = exp.status === null ? null : res.status === exp.status;
+  results[it._id] = pass;
+  var dot = document.querySelector('#it-' + it._id + ' .dot');
+  if (dot) { dot.className = 'dot ' + (pass === null ? '' : pass ? 'pass' : 'fail'); }
+  if (exp.setsCursor && res.status === 200) {
+    try { vars.cursor = JSON.parse(res.text).next_cursor || ''; } catch (e) { /* keep */ }
+  }
+  return pass;
+}
+
+function show(res, it) {
+  var cls = res.status >= 500 ? 's5' : res.status >= 400 ? 's4' : 's2';
+  var exp = it ? expected(it) : {status: null};
+  var html = '<span class="badge ' + cls + '">' + (res.status || 'network error') + '</span>' +
+    '<span class="badge">' + res.ms.toFixed(0) + ' ms</span>';
+  var inst = res.headers.get('x-instance');
+  if (inst) { html += '<span class="badge inst">replica ' + inst + '</span>'; }
+  var ra = res.headers.get('retry-after');
+  if (ra) { html += '<span class="badge">Retry-After ' + ra + 's</span>'; }
+  if (exp.status !== null) {
+    html += '<span class="badge ' + (res.status === exp.status ? 'pass' : 'fail') + '">' +
+      (res.status === exp.status ? 'expected ' + exp.status + ' ✓' : 'expected ' + exp.status + ' ✗') + '</span>';
+  }
+  $('badges').innerHTML = html;
+  $('resp').textContent = fmt(res.text);
+}
+
+async function runFolder(f) {
+  var out = $('runOut'); out.className = ''; out.innerHTML = '<table><tbody id="rt"></tbody></table>';
+  var pass = 0, fail = 0;
+  for (var i = 0; i < f.item.length; i++) {
+    var it = f.item[i]; select(it);
+    var res = await fire(buildRequest()); show(res, it);
+    var ok = mark(it, res); if (ok === false) { fail++; } else { pass++; }
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td>' + res.status + '</td><td>' + res.ms.toFixed(0) + ' ms</td><td style="color:var(--' + (ok === false ? 'bad' : 'ok') + ')">' + (ok === false ? 'FAIL' : 'ok') + '</td>';
+    tr.children[0].textContent = it.name; $('rt').appendChild(tr);
+  }
+  var sum = document.createElement('div'); sum.style.marginTop = '8px';
+  sum.textContent = f.name + ': ' + pass + ' ok, ' + fail + ' failed'; out.appendChild(sum);
+}
+
+async function burst() {
+  if (!current) { return; }
+  var n = Math.min(500, +$('burstN').value || 1), c = Math.min(200, +$('burstC').value || 1);
+  var req = buildRequest(), codes = {}, inst = {}, lat = [], next = 0;
+  $('burstOut').innerHTML = 'running…';
+  var t0 = performance.now();
+  async function worker() {
+    while (next < n) {
+      next++;
+      var r = await fire(req);
+      codes[r.status] = (codes[r.status] || 0) + 1;
+      var i = r.headers.get('x-instance') || '-'; inst[i] = (inst[i] || 0) + 1; lat.push(r.ms);
+    }
+  }
+  var ws = []; for (var k = 0; k < c; k++) { ws.push(worker()); }
+  await Promise.all(ws);
+  var wall = (performance.now() - t0) / 1000; lat.sort(function (a, b) { return a - b; });
+  var p = function (q) { return lat[Math.min(lat.length - 1, Math.floor(lat.length * q))].toFixed(0); };
+  var max = Math.max.apply(null, Object.keys(inst).map(function (k) { return inst[k]; }));
+  var html = '<div class="badges"><span class="badge">' + (n / wall).toFixed(0) + ' req/s</span><span class="badge">p50 ' + p(0.5) +
+    ' ms</span><span class="badge">p95 ' + p(0.95) + ' ms</span><span class="badge">max ' + lat[lat.length - 1].toFixed(0) + ' ms</span></div>';
+  html += '<h3>Status codes</h3><div>' + Object.keys(codes).map(function (k) {
+    return '<span class="badge ' + (k >= 500 ? 's5' : k >= 400 ? 's4' : 's2') + '">' + k + ' × ' + codes[k] + '</span> ';
+  }).join('') + '</div><h3 style="margin-top:8px">Which replica answered</h3><div class="bars">' +
+    Object.keys(inst).map(function (k) { return '<div><span style="width:110px">' + k + '</span><i style="width:' + (inst[k] / max * 160) + 'px"></i>' + inst[k] + '</div>'; }).join('') + '</div>';
+  $('burstOut').className = ''; $('burstOut').innerHTML = html;
+}
+
+async function init() {
+  $('baseUrl').value = vars.baseUrl;
+  ['baseUrl', 'token'].forEach(function (k) { $(k).oninput = function () { vars[k] = $(k).value.trim(); }; });
+  $('send').onclick = send; $('burst').onclick = burst;
+  try {
+    var r = await fetch('/playground/postman/rice-insurance-db-service.postman_collection.json');
+    collection = await r.json();
+  } catch (e) { $('status').textContent = 'could not load the collection: ' + e; return; }
+  var id = 0;
+  flatten(collection.item, [], '').forEach(function (it) { it._id = ++id; });
+  renderTree();
+  $('status').textContent = 'ready: ' + id + ' requests';
+  select(collection.item[0].item[0]);
+}
+init();
+</script>
+</body>
+</html>
