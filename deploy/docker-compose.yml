@@ -1,0 +1,58 @@
+# Local mock stack: two PostGIS databases (rice = source, platform = target) + N API replicas + nginx load balancer.
+#   make up        start everything          make scale N=4   change the replica count
+# Host ports are deliberately unusual (shared server): rice 55432, platform 55433, load balancer 18080.
+name: rice-ingest
+
+x-api: &api
+  build: { context: .., dockerfile: deploy/Dockerfile }
+  environment: &api-env
+    ENV: local
+    SOURCE_DSN: postgresql+asyncpg://rice_reader:rice_reader_pw@source-db:5432/rice
+    PLATFORM_DSN: postgresql+asyncpg://platform_ingest:platform_ingest_pw@platform-db:5432/platform
+    SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-token}
+    ALLOW_DB_WRITE: ${ALLOW_DB_WRITE:-1}      # MOCK stack only. The real platform stays 0 until the owner agrees.
+    WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-20}   # per client per worker; 0 = off (capacity tests only)
+  depends_on:
+    source-db: { condition: service_healthy }
+    platform-db: { condition: service_healthy }
+
+services:
+  source-db:
+    image: postgis/postgis:16-3.4
+    environment: { POSTGRES_USER: rice_admin, POSTGRES_PASSWORD: rice_admin_pw, POSTGRES_DB: rice }
+    ports: ["55432:5432"]
+    volumes:
+      - ../mock_db/source:/docker-entrypoint-initdb.d:ro
+      - source-data:/var/lib/postgresql/data
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U rice_admin -d rice"], interval: 3s, timeout: 3s, retries: 30 }
+
+  platform-db:
+    image: postgis/postgis:16-3.4
+    environment: { POSTGRES_USER: platform_admin, POSTGRES_PASSWORD: platform_admin_pw, POSTGRES_DB: platform }
+    ports: ["55433:5432"]
+    volumes:
+      - ../mock_db/platform:/docker-entrypoint-initdb.d:ro
+      - platform-data:/var/lib/postgresql/data
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U platform_admin -d platform"], interval: 3s, timeout: 3s, retries: 30 }
+
+  api:
+    <<: *api
+    expose: ["8000"]
+    deploy: { replicas: 3 }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  lb:
+    image: nginx:1.25-alpine
+    ports: ["18080:80"]
+    volumes: ["./nginx/${NGINX_CONF:-nginx.conf}:/etc/nginx/nginx.conf:ro"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  source-data:
+  platform-data:

@@ -1,0 +1,8 @@
+.venv
+.git
+tests
+docs
+postman
+mock_db
+__pycache__
+*.pyc
