@@ -1,10 +1,14 @@
 # Testing
 
 ```bash
-make test-unit      # 313 tests, no database, ~10 s
+make test-unit      # 319 tests, no database, ~10 s
 make test-all       # + 19 integration tests on the mock DBs (make mock-up seed first; `make test-all` FAILS if they are down, plain `pytest` skips them)
 make load           # load test with protections ON (shows 429s)      make load-capacity   # protections off
+.venv/bin/python scripts/stress_test.py spike|ramp|soak|attack|fairness|chaos   # see stress-results.md
+.venv/bin/python scripts/check_platform_schema.py                               # read-only preflight for a real platform
 ```
+
+The full case list (what is automated, what is a script, what is a known gap) is [test-cases.md](test-cases.md).
 
 ## What is covered
 

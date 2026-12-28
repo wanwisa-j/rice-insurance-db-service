@@ -25,7 +25,7 @@ so that a problem on our side, or a strange request, can never reach the platfor
 make venv                # .venv with test dependencies
 make mock-up seed        # the two mock databases + 1500 plots x 3 provinces x 2 years (1% deliberately dirty rows)
 make up N=3              # API x3 replicas behind nginx on http://localhost:18080
-make test-all            # 332 tests: unit (no DB) + integration (against the mock DBs; fails if they are down)
+make test-all            # 338 tests: unit (no DB) + integration (against the mock DBs; fails if they are down)
 make smoke               # which replica answered?
 ```
 
@@ -84,7 +84,7 @@ table is one entry there plus its DDL.
 | Auth | token required for every `ENV` except `local` / `test` (a typo like `ENV=prod` does not open the API) | `Settings.auth_required` |
 | Personal data in logs / errors | `hide_parameters=True` on both engines; reject reasons carry keys and fixed phrases only | `core/db.py`, `platform_writer._short` |
 | Write by mistake | `dry_run` default + `ALLOW_DB_WRITE=1` env gate (fail-closed); `dry_run=false` without it is a 403, not a silent dry run | `core/gate.py` |
-| Stampede | per-client rate limit, bulkheads (max concurrent runs / writes per replica), 5 MB body cap, nginx `limit_req` | `core/resilience.py`, `deploy/nginx` |
+| Stampede | per-client rate limit, bulkheads (max concurrent runs / writes per worker), in-flight cap per worker (503 beyond 25), 5 MB body cap, nginx `limit_req` | `core/resilience.py`, `deploy/nginx` |
 | Database-level backstop | platform role: DML only, no DDL, `public_status_history` insert-only; no partition for 2027 | `mock_db/platform/*.sql` |
 
 ## Load and scaling
@@ -101,11 +101,11 @@ app/services/      IngestService: the order of safety checks
 app/pipeline/      tables.py (specs) · validation.py · source_reader.py · platform_writer.py
 app/core/          config · db engines · resilience (breaker, bulkhead, rate limit) · gate · metrics · middleware
 mock_db/           DDL for both mock databases (source permissive and dirty; platform strict, partitioned, least-privilege)
-scripts/           seed_source.py · load_test.py · gen_postman.py · run_collection.py
-tests/unit         313 tests, no database      tests/integration   19 tests on the mock DBs
+scripts/           seed_source.py · load_test.py · stress_test.py · check_platform_schema.py · gen_postman.py · run_collection.py
+tests/unit         319 tests, no database      tests/integration   19 tests on the mock DBs
 playground/        index.html: the no-install request runner served by nginx at /playground/
 deploy/            Dockerfile · compose (2 DBs + replicas + nginx) · nginx confs
-docs/              architecture · load-balancing · testing · open-questions
+docs/              architecture · load-balancing · stress-results · test-cases · testing · going-live · open-questions
 ```
 
 Structure and conventions follow `common-db-service` (api / services / schemas / core, fail-closed `ALLOW_DB_WRITE`,
