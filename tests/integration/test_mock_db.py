@@ -92,8 +92,10 @@ async def stack(monkeypatch, platform_admin):
     await clean_platform(platform_admin)
 
     async def make(**kw):
+        # these tests connect DIRECTLY (no pooler), so they exercise the session-lock mode; test_pgbouncer.py covers batch mode
         s = Settings(env="test", service_token="", rate_limit_per_second=0, source_dsn=kw.pop("source_dsn", SRC_RO),
-                     platform_dsn=kw.pop("platform_dsn", PLAT_RW), **kw)
+                     platform_dsn=kw.pop("platform_dsn", PLAT_RW), platform_lock_mode=kw.pop("platform_lock_mode", "session"),
+                     max_in_flight_requests=kw.pop("max_in_flight_requests", 0), **kw)
         ctx = build_context(s)
         app = create_app(s, context=ctx)
         app.state.ctx = ctx

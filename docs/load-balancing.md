@@ -21,10 +21,12 @@ clients ─▶ nginx (least_conn, shared zone, limit_req, 429)
   Effective limits are therefore *replicas × workers × limit*. Worst case on the platform per worker: 2 sync runs
   (lock + write connection each) or 3 payload writes (lock + write each) against a pool of 5+3, so budget roughly
   `replicas × workers × 8` platform connections. This arithmetic is not yet exercised with real pools under load.
-* **Cross-replica protection** for the one thing that must not run twice: a Postgres **advisory lock** per
-  `table + year + province`, held for the whole run → the second caller gets `409 conflict`. (It needs a direct or
-  session-pooled connection; it does not work through PgBouncer in transaction mode.) The lock connection is
-  autocommit: inside a transaction Postgres' 60 s `idle_in_transaction_session_timeout` would drop it mid-run.
+* **Cross-replica protection.** Default (`PLATFORM_LOCK_MODE=batch`, works behind PgBouncer transaction pooling): every write
+  batch takes a transaction-level Postgres advisory lock on `table + year + province`, so replicas cannot interleave
+  inside a batch; a duplicate run of the same scope on another replica is NOT refused (it is idempotent, so it only costs
+  time), while runs on the same worker still get `409`. `session` mode (direct connections only) holds one session lock per
+  run, so any replica answers `409`; its connection is autocommit so Postgres' `idle_in_transaction_session_timeout`
+  cannot drop it mid-run.
 * **Writes are small and short.** 500-row batches, one transaction each, `lock_timeout` 5 s, `statement_timeout` 60 s,
   `ON CONFLICT DO UPDATE ... WHERE changed` so unchanged rows are not rewritten (a re-run is nearly free on the platform).
 * **Reads never hold a connection while writing.** One short source connection per page (keyset pagination).

@@ -203,3 +203,51 @@ class TestRawDriverErrors:
             with pytest.raises(err):
                 await obj._call(boom)
             assert br.state == "open"            # and repeated failures open the breaker
+
+
+class TestBatchLockMode:
+    """PgBouncer-safe mode: exclusion inside one process, cross-replica safety comes from a lock per write batch in the DB."""
+
+    def writer(self):
+        from app.core.config import Settings
+        from app.pipeline.platform_writer import PlatformWriter
+        return PlatformWriter(None, Settings(env="test", platform_lock_mode="batch"),
+                              CircuitBreaker("p", threshold=3, reset_seconds=30, error_cls=PlatformUnavailable))
+
+    async def test_exclusive_run_excludes_everything_for_the_same_scope_only(self):
+        from app.common.errors import Conflict
+        from app.pipeline.tables import AGRI_REG
+        w = self.writer()
+        async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง"):
+            for shared in (False, True):
+                with pytest.raises(Conflict):
+                    async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง", shared=shared):
+                        pass
+            async with w.advisory_lock(AGRI_REG, "2026", "ตาก"):        # another scope is independent
+                pass
+        async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง"):        # released
+            pass
+
+    async def test_shared_holders_coexist_and_block_an_exclusive_run(self):
+        from app.common.errors import Conflict
+        from app.pipeline.tables import AGRI_REG
+        w = self.writer()
+        async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง", shared=True), w.advisory_lock(AGRI_REG, "2026", "อ่างทอง", shared=True):
+            with pytest.raises(Conflict):
+                async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง"):
+                    pass
+        assert w._held == {}
+
+    async def test_lock_is_released_when_the_body_raises(self):
+        from app.pipeline.tables import AGRI_REG
+        w = self.writer()
+        with pytest.raises(RuntimeError):
+            async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง"):
+                raise RuntimeError
+        assert w._held == {}
+
+    async def test_batch_mode_opens_no_database_connection(self):
+        from app.pipeline.tables import AGRI_REG
+        w = self.writer()                       # engine is None: any connection attempt would blow up
+        async with w.advisory_lock(AGRI_REG, "2026", "อ่างทอง"):
+            pass

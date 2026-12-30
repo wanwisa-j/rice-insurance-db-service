@@ -157,7 +157,7 @@ class FakeWriter:
     async def delete_keys(self, spec, keys):
         self.writes += 1
         table = self.store.setdefault(spec.name, {})
-        return sum(1 for k in keys if table.pop(tuple(k), None) is not None)
+        return sum(1 for k in keys if table.pop(tuple(k), None) is not None), []
 
 
 def make_stack(**settings_kw):

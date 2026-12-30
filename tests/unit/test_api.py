@@ -7,6 +7,7 @@ import json
 import pytest
 
 from app.common.errors import PlatformUnavailable, SourceUnavailable
+from app.pipeline.provinces import THAI_NAMES
 from tests.unit.fakes import SQUARE, make_client, make_stack, reg_row
 
 AGRI = "/api/v1/sync/agriculturist_registration"
@@ -277,7 +278,7 @@ class TestSync:
         assert all(k[0] == "2026" and k[1] == "อ่างทอง" for k in writer.store["agriculturist_registration"])
 
     async def test_empty_scope_is_fine_for_upsert(self, client):
-        d = (await client.post(AGRI, json=body(province_name="ไม่มีจังหวัดนี้"))).json()
+        d = (await client.post(AGRI, json=body(province_name="ตาก"))).json()
         assert d["read"] == 0 and d["inserted"] == 0
 
     async def test_mirror_deletes_what_the_source_no_longer_has(self, client, stack):
@@ -406,7 +407,7 @@ class TestConcurrency:
         ctx.run_slots = ctx.service.run_slots = Bulkhead("sync_runs", 2, 0.05)
         reader.delay = 0.3
         async with make_client(ctx, settings) as c:
-            provinces = [f"จังหวัด{i}" for i in range(8)]
+            provinces = sorted(THAI_NAMES)[:8]
             rs = await asyncio.gather(*(c.post(AGRI, json=body(province_name=p, dry_run=True)) for p in provinces))
         codes = [r.status_code for r in rs]
         assert codes.count(200) >= 2 and codes.count(503) >= 1 and set(codes) <= {200, 503}
@@ -546,3 +547,30 @@ class TestLoadShedding:
         async with make_client(ctx, settings) as c:
             rs = await asyncio.gather(*(c.get("/api/v1/tables") for _ in range(100)))
             assert all(r.status_code == 200 for r in rs)
+
+
+class TestProvinceWhitelist:
+    @pytest.mark.parametrize("name", ["อ่างทองง", "อ่างทอ", "Bangkokk", "ANG THONGG", "สุพรรณ", "กรุงเทพ", "Thailand", "กรุงเทพมหานคร2"])
+    async def test_misspelt_province_is_refused_not_read_as_zero_rows(self, client, stack, name):
+        r = await client.post(AGRI, json=body(province_name=name))
+        assert r.status_code == 422 and "77 Thai provinces" in r.json()["error"]["message"]
+        assert stack[2].calls == 0 and stack[3].writes == 0
+
+    @pytest.mark.parametrize("name,thai", [("ANG_THONG", "อ่างทอง"), ("ang thong", "อ่างทอง"), ("AngThong", "อ่างทอง"),
+                                           ("SUPHAN BURI", "สุพรรณบุรี"), (" อ่างทอง ", "อ่างทอง")])
+    async def test_english_variants_resolve_to_the_thai_name(self, client, stack, name, thai):
+        d = (await client.post(AGRI, json=body(province_name=name, dry_run=True))).json()
+        assert d["province_name"] == thai
+        assert d["read"] == (120 if thai == "อ่างทอง" else 0)       # the fixture only holds อ่างทอง rows
+
+    async def test_all_77_provinces_are_accepted(self, client):
+        assert len(THAI_NAMES) == 77
+        for name in sorted(THAI_NAMES):
+            r = await client.post(AGRI, json=body(province_name=name, dry_run=True))
+            assert r.status_code == 200, name
+
+    async def test_whitelist_can_be_switched_off(self, stack):
+        settings, ctx, *_ = stack
+        settings.province_whitelist = False
+        async with make_client(ctx, settings) as c:
+            assert (await c.post(AGRI, json=body(province_name="อ่างทองง", dry_run=True))).status_code == 200

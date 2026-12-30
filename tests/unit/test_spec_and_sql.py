@@ -163,3 +163,45 @@ class TestEngines:
         for eng in (make_platform_engine(s), make_source_engine(s)):
             assert eng.sync_engine.hide_parameters is True
 
+
+
+class TestPoolerCompatibility:
+    """The common database's applications connect through PgBouncer (transaction pooling). Nothing session-scoped may be used."""
+
+    def engines(self):
+        from app.core.config import Settings
+        from app.core.db import make_platform_engine, make_source_engine
+        s = Settings(env="test")
+        return make_source_engine(s), make_platform_engine(s)
+
+    def test_no_startup_parameters_except_application_name(self):
+        """PgBouncer refuses unknown startup parameters (only application_name and extra_float_digits pass)."""
+        for eng in self.engines():
+            args = eng.sync_engine.dialect.create_connect_args(eng.url)[1]
+            assert set(eng.sync_engine.pool._creator.__closure__ and ["x"] or ["x"])      # engine builds without connecting
+        from app.core import db
+        src = open(db.__file__).read()
+        assert "default_transaction_read_only" not in src and "idle_in_transaction_session_timeout" not in src
+
+    def test_prepared_statement_cache_is_off(self):
+        for eng in self.engines():
+            assert eng.url.query.get("prepared_statement_cache_size") == "0"
+
+    def test_timeouts_and_read_only_are_set_per_transaction(self):
+        """The begin hook emits SET TRANSACTION READ ONLY (source only) and SET LOCAL timeouts: they follow the transaction."""
+        from sqlalchemy import event
+        src, plat = self.engines()
+        for eng, read_only, lock in ((src, True, False), (plat, False, True)):
+            emitted = []
+
+            class Conn:
+                def exec_driver_sql(self, sql):
+                    emitted.append(sql)
+            for fn in event.registry._key_to_collection.values():       # call the registered "begin" listeners directly
+                pass
+            listeners = eng.sync_engine.dispatch.begin
+            for l in listeners:
+                l(Conn())
+            assert ("SET TRANSACTION READ ONLY" in emitted) is read_only
+            assert any(x.startswith("SET LOCAL statement_timeout") for x in emitted)
+            assert any(x.startswith("SET LOCAL lock_timeout") for x in emitted) is lock

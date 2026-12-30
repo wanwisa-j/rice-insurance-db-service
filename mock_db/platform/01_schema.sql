@@ -3,7 +3,7 @@
 -- PLATFORM_DSN (and PLATFORM_SCHEMA if the real one differs).
 --
 -- Unlike the source mock this side is STRICT, like a real platform would be:
---   * CHECK constraints, FKs (drought_feature/summary -> drought_plots)
+--   * CHECK constraints, FKs (drought_feature/summary -> drought_plots; flood_observations/events/summary -> agriculturist_registration, as in common-db-prod)
 --   * list-partitioned by year_ad (2020..2026) with NO default partition: a row for year 2027 is refused by the
 --     database itself. The service rejects it earlier; this is the last line of defence.
 --   * a restricted role `platform_ingest` (see 02_roles.sql): INSERT/UPDATE/SELECT/DELETE only on these tables,
@@ -78,6 +78,8 @@ CREATE TABLE rice_insurance.flood_observations (
   event_id text, update_date timestamp without time zone DEFAULT now() NOT NULL,
   province_name text NOT NULL, year_ad text NOT NULL,
   CONSTRAINT pk_flood_observations PRIMARY KEY (year_ad, fid),
+  CONSTRAINT fk_flood_observations_registration FOREIGN KEY (year_ad, province_name, activity_id)
+    REFERENCES rice_insurance.agriculturist_registration (year_ad, province_name, activity_id),
   CONSTRAINT ux_flood_observations_raw UNIQUE (year_ad, province_name, activity_id, flood_date),
   CONSTRAINT chk_flood_observations_percent CHECK (flood_percent >= 0 AND flood_percent <= 100),
   CONSTRAINT chk_flood_observations_area CHECK (flood_area IS NULL OR flood_area >= 0),
@@ -94,6 +96,8 @@ CREATE TABLE rice_insurance.flood_events (
   year_ad text NOT NULL, province_name text NOT NULL,
   geometry_flood geometry(MultiPolygon,4326),
   CONSTRAINT pk_flood_events PRIMARY KEY (year_ad, fid),
+  CONSTRAINT fk_flood_events_registration FOREIGN KEY (year_ad, province_name, activity_id)
+    REFERENCES rice_insurance.agriculturist_registration (year_ad, province_name, activity_id),
   CONSTRAINT ux_flood_events_current UNIQUE (year_ad, province_name, activity_id, event_id),
   CONSTRAINT chk_flood_events_date_range CHECK (last_flood_date >= first_flood_date),
   CONSTRAINT chk_flood_events_max_date_range CHECK (max_flood_date IS NULL OR (max_flood_date >= first_flood_date AND max_flood_date <= last_flood_date)),
@@ -109,6 +113,8 @@ CREATE TABLE rice_insurance.flood_summary (
   geometry_flood geometry(MultiPolygon,4326), geometry_nonflood geometry(MultiPolygon,4326),
   update_date timestamp without time zone DEFAULT now() NOT NULL,
   CONSTRAINT pk_flood_summary PRIMARY KEY (year_ad, province_name, activity_id),
+  CONSTRAINT fk_flood_summary_registration FOREIGN KEY (year_ad, province_name, activity_id)
+    REFERENCES rice_insurance.agriculturist_registration (year_ad, province_name, activity_id),
   CONSTRAINT chk_flood_summary_status CHECK (flood_status IN ('damaged','flooded','no_observation','unknown')),
   CONSTRAINT chk_flood_summary_area_nonnegative CHECK (
     (total_predicted_area IS NULL OR total_predicted_area >= 0) AND

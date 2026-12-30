@@ -44,7 +44,7 @@ class IngestService:
         if spec.province_col:
             if province is None:
                 raise InvalidRequest(f"province_name is required for {spec.name}")
-            return y, validate_province(province)
+            return y, validate_province(province, self.settings)
         if province is not None:
             raise InvalidRequest(f"{spec.name} has no province column; remove province_name")
         return y, None
@@ -160,7 +160,8 @@ class IngestService:
                 "refusing. If this is intended, delete the keys explicitly via /delete.",
                 details={"would_delete": len(gone), "platform_rows": len(plat_keys)})
         if write and gone:
-            out["deleted"] = await self.writer.delete_keys(spec, gone)
+            out["deleted"], refused = await self.writer.delete_keys(spec, gone)
+            self._absorb(out, BatchResult(refused=refused), spec)
 
     def _finish(self, out: dict, started: float, spec: TableSpec, mode: str, status: str) -> dict:
         out["duration_ms"] = int((time.monotonic() - started) * 1000)
@@ -238,13 +239,14 @@ class IngestService:
                 rejected.append({"key": row_ref(spec, raw), "reason": str(e)})
         if rejected:      # a delete with any malformed key is refused whole: never guess what the caller meant
             raise GuardRejected("some keys are invalid; nothing was deleted", details={"rejected_samples": rejected[:SAMPLE_LIMIT]})
-        deleted = 0
+        deleted, refused = 0, []
         if write:
             async with self.payload_slots.slot(), self.writer.advisory_lock(spec, year, province, shared=True):
-                deleted = await self.writer.delete_keys(spec, keys)
+                deleted, refused = await self.writer.delete_keys(spec, keys)
         log.info("delete {} {}/{} keys={} deleted={} dry={}", spec.name, year, province, len(keys), deleted, not write)
         return {"table": spec.name, "year_ad": year, "province_name": province, "dry_run": not write,
-                "requested": len(keys), "deleted": deleted}
+                "requested": len(keys), "deleted": deleted, "refused_by_platform": len(refused),
+                "refused_samples": [{"key": k, "reason": r} for k, r in refused[:SAMPLE_LIMIT]]}
 
     # ---- read-only comparison ------------------------------------------------------------------------------------
     async def compare(self, spec: TableSpec, year: Any, province: str | None) -> dict[str, Any]:

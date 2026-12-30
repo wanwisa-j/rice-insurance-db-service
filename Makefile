@@ -10,8 +10,8 @@ help:
 venv:                 ## dev virtualenv (.venv) with test dependencies
 	python3 -m venv .venv && .venv/bin/pip install -q -r requirements-dev.txt
 
-mock-up:              ## start ONLY the two mock databases (rice :55432, platform :55433)
-	$(COMPOSE) up -d --wait source-db platform-db
+mock-up:              ## start ONLY the mock databases and their PgBouncers (rice :55432/:56432, platform :55433/:56433)
+	$(COMPOSE) up -d --wait source-db platform-db pgbouncer-source pgbouncer-platform
 
 mock-down:            ## stop the mock databases (data volumes are kept)
 	$(COMPOSE) stop source-db platform-db

@@ -119,6 +119,7 @@ class PlatformWriter:
     def __init__(self, engine: AsyncEngine, settings: Settings, breaker: CircuitBreaker):
         self.engine, self.settings, self.breaker = engine, settings, breaker
         self.schema = settings.platform_schema
+        self._held: dict[str, tuple[str, int]] = {}      # batch mode: scope key -> ("x"|"s", holders) inside this process
 
     async def _call(self, fn: Callable[[], Awaitable[T]]) -> T:
         self.breaker.before_call()
@@ -151,17 +152,49 @@ class PlatformWriter:
                 await conn.execute(text("SELECT 1"))
         await self._call(go)
 
-    # ---- whole-run exclusion across replicas ---------------------------------------------------------------------
+    # ---- exclusion between runs ------------------------------------------------------------------------------------
     @asynccontextmanager
     async def advisory_lock(self, spec: TableSpec, year: str, province: str | None, *, shared: bool = False) -> AsyncIterator[None]:
-        """Session-level Postgres advisory lock, held on a dedicated connection for the whole run.
+        """Keeps a sync/mirror of a scope from running alongside another run or payload write of the same scope.
 
-        ``shared=False`` (sync runs) excludes every other holder; ``shared=True`` (direct payload writes) only excludes
-        an exclusive holder, so many payload writers may run together but never alongside a sync of the same scope.
-        The connection is AUTOCOMMIT: a lock held inside an open transaction would be killed by
-        idle_in_transaction_session_timeout after 60 s and the lock would silently vanish mid-run.
-        NOTE: needs a direct (or session-pooled) connection; with PgBouncer in transaction mode use the 5432 backend.
+        ``shared=False`` (sync runs) excludes every other holder; ``shared=True`` (direct payload writes) only excludes an
+        exclusive holder. Two implementations, chosen by PLATFORM_LOCK_MODE:
+
+        * ``batch`` (default, PgBouncer transaction-pooling safe, what the common database's applications use): the
+          exclusion is a registry inside this process (so it covers one worker, NOT other replicas), and what protects
+          against replicas is a transaction-level advisory lock taken at the start of every write batch (see
+          ``_xact_lock``). A duplicate run on another replica is therefore not refused, but it cannot interleave inside a
+          batch, and upserts are idempotent: the cost is wasted work, not damage.
+        * ``session``: a session-level Postgres advisory lock on a dedicated AUTOCOMMIT connection for the whole run ->
+          other replicas get 409. Needs a direct (or session-pooled) connection: PgBouncer in transaction mode hands the
+          next transaction to another server connection and the lock would be lost.
         """
+        if self.settings.platform_lock_mode == "batch":
+            async with self._local_lock(spec, year, province, shared):
+                yield
+            return
+        async with self._session_lock(spec, year, province, shared):
+            yield
+
+    @asynccontextmanager
+    async def _local_lock(self, spec: TableSpec, year: str, province: str | None, shared: bool) -> AsyncIterator[None]:
+        key = advisory_key(spec, year, province)
+        cur = self._held.get(key)
+        if cur is not None and (cur[0] == "x" or not shared):
+            raise Conflict("another run for the same table and scope is already in progress",
+                           details={"table": spec.name, "year": year, "province": province}, headers={"Retry-After": "10"})
+        self._held[key] = ("s", (cur[1] if cur else 0) + 1) if shared else ("x", 1)
+        try:
+            yield
+        finally:
+            now = self._held.get(key)
+            if now is None or now[0] == "x" or now[1] <= 1:
+                self._held.pop(key, None)
+            else:
+                self._held[key] = ("s", now[1] - 1)
+
+    @asynccontextmanager
+    async def _session_lock(self, spec: TableSpec, year: str, province: str | None, shared: bool) -> AsyncIterator[None]:
         key = advisory_key(spec, year, province)
         fn = "pg_try_advisory_lock_shared" if shared else "pg_try_advisory_lock"
         unfn = "pg_advisory_unlock_shared" if shared else "pg_advisory_unlock"
@@ -188,6 +221,19 @@ class PlatformWriter:
                 if locked and not unlocked:
                     await conn.invalidate()      # never hand a possibly-still-locked session back to the pool
                 await conn.close()
+
+    async def _xact_lock(self, conn: AsyncConnection, spec: TableSpec, scope_row: Sequence[Any] | dict[str, Any]) -> None:
+        """Batch mode: serialise write batches of one scope across ALL replicas with a transaction-level advisory lock.
+        Released automatically at commit/rollback, so it is safe behind PgBouncer. Waits at most lock_timeout (a timeout
+        is retried, then answered as 503)."""
+        if self.settings.platform_lock_mode != "batch":
+            return
+        if isinstance(scope_row, dict):
+            year, prov = str(scope_row[spec.year_col]), (scope_row.get(spec.province_col) if spec.province_col else None)
+        else:      # a key tuple in spec.key order
+            kv = dict(zip(spec.key, scope_row))
+            year, prov = str(kv[spec.year_col]), (kv.get(spec.province_col) if spec.province_col else None)
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": advisory_key(spec, year, prov)})
 
     # ---- reads on the platform -----------------------------------------------------------------------------------
     async def count(self, spec: TableSpec, year: str, province: str | None) -> int:
@@ -257,39 +303,58 @@ class PlatformWriter:
         if conn is not None:
             return await run(conn)
         async with self.engine.begin() as c:
+            await self._xact_lock(c, spec, chunk[0])
             return await run(c)
 
     async def _execute_rowwise(self, spec: TableSpec, chunk: list[dict[str, Any]], *, update: bool) -> BatchResult:
+        """The batch was refused as a whole: find the offending rows by bisection (savepoints inside ONE transaction), so
+        k bad rows among n cost about k*log2(n) statements instead of n, and every good row still lands."""
         out = BatchResult()
         async with self.engine.begin() as conn:
-            for row in chunk:
-                try:
-                    async with conn.begin_nested():
-                        out.add(await self._execute_chunk(spec, [row], update=update, conn=conn))
-                except DATA_ERRORS as e:
-                    out.refused.append(({k: str(row[k])[:60] for k in spec.key}, f"platform refused the row ({sqlstate(e)}: {_short(e)})"))
+            await self._xact_lock(conn, spec, chunk[0])
+            await self._bisect(conn, spec, chunk, update, out, known_bad=True)
         return out
 
-    async def delete_keys(self, spec: TableSpec, keys: Sequence[tuple]) -> int:
+    async def _bisect(self, conn: AsyncConnection, spec: TableSpec, rows: list[dict[str, Any]], update: bool,
+                      out: BatchResult, *, known_bad: bool = False) -> None:
+        if not known_bad:
+            try:
+                async with conn.begin_nested():
+                    out.add(await self._execute_chunk(spec, rows, update=update, conn=conn))
+                return
+            except DATA_ERRORS as e:
+                if len(rows) == 1:
+                    row = rows[0]
+                    out.refused.append(({k: str(row[k])[:60] for k in spec.key}, f"platform refused the row ({sqlstate(e)}: {_short(e)})"))
+                    return
+        elif len(rows) == 1:           # a one-row batch that failed as a whole: re-run it to get the reason
+            await self._bisect(conn, spec, rows, update, out)
+            return
+        mid = len(rows) // 2
+        await self._bisect(conn, spec, rows[:mid], update, out)
+        await self._bisect(conn, spec, rows[mid:], update, out)
+
+    async def delete_keys(self, spec: TableSpec, keys: Sequence[tuple]) -> tuple[int, list[tuple[dict[str, Any], str]]]:
+        """Delete by key. Returns (rows deleted, [(key, reason)] the database refused, e.g. a child row still references it).
+        A chunk refused on data/constraint grounds is replayed one key at a time so the other keys are still deleted."""
         if not spec.deletable:
             raise ServiceError(f"{spec.name} is not deletable")   # callers check first; this is the backstop
-        deleted = 0
+        deleted, refused = 0, []
         size = max(1, MAX_PARAMS // len(spec.key))
         for i in range(0, len(keys), size):
-            part = keys[i:i + size]
-            sql = build_delete(spec, self.schema, len(part))
-            params = {f"d{r}_{j}": v for r, k in enumerate(part) for j, v in enumerate(k)}
-
-            async def go(sql=sql, params=params) -> int:
-                async with self.engine.begin() as conn:
-                    return (await conn.execute(text(sql), params)).rowcount
-
-            attempt = 0
+            part = list(keys[i:i + size])
+            attempt, rowwise = 0, False
             while True:
                 try:
-                    deleted += await self._call(go)
+                    n, ref = await self._call(lambda: self._delete_part(spec, part, rowwise))
+                    deleted += n
+                    refused += ref
                     break
-                except DBAPIError as e:
+                except DATA_ERRORS:
+                    if rowwise:
+                        raise PlatformQueryFailed("delete on the platform failed", details="data error during row-by-row replay") from None
+                    rowwise = True
+                except (DBAPIError, OSError) as e:
                     if sqlstate(e) in RETRYABLE and attempt < self.settings.write_retries:
                         attempt += 1
                         await asyncio.sleep(min(2.0, 0.1 * 2 ** attempt) * (0.5 + random.random()))
@@ -297,7 +362,24 @@ class PlatformWriter:
                     if sqlstate(e) in RETRYABLE:
                         raise Busy("platform is busy (lock contention); retry later", headers={"Retry-After": "5"}) from None
                     raise PlatformQueryFailed("delete on the platform failed", details=sqlstate(e)) from None
-        return deleted
+        return deleted, refused
+
+    async def _delete_part(self, spec: TableSpec, part: list[tuple], rowwise: bool) -> tuple[int, list]:
+        async with self.engine.begin() as conn:
+            await self._xact_lock(conn, spec, part[0])
+            if not rowwise:
+                sql = build_delete(spec, self.schema, len(part))
+                params = {f"d{r}_{j}": v for r, k in enumerate(part) for j, v in enumerate(k)}
+                return (await conn.execute(text(sql), params)).rowcount, []
+            deleted, refused = 0, []
+            for k in part:
+                try:
+                    async with conn.begin_nested():
+                        sql = build_delete(spec, self.schema, 1)
+                        deleted += (await conn.execute(text(sql), {f"d0_{j}": v for j, v in enumerate(k)})).rowcount
+                except DATA_ERRORS as e:
+                    refused.append(({c: str(v)[:60] for c, v in zip(spec.key, k)}, f"platform refused the delete ({sqlstate(e)}: {_short(e)})"))
+            return deleted, refused
 
 
 def _short(e: BaseException) -> str:

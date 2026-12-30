@@ -13,9 +13,11 @@
 3. **Write gate** — `dry_run` defaults to true; `dry_run=false` needs `ALLOW_DB_WRITE=1`, otherwise `403`
    (never a silent dry run). A dry run never takes a lock or writes (a mirror preview *reads* platform keys).
 4. **Bulkhead** — at most `MAX_CONCURRENT_RUNS` per worker process; wait ≤ 5 s, then `503` + `Retry-After`.
-5. **Advisory lock** on the platform for `table:year:province` (a platform connection, autocommit so the lock survives
-   long runs) → `409` if another replica holds it. Direct payload writes take the *shared* form of the same lock, so
-   they cannot interleave with a sync/mirror of that scope.
+5. **Run exclusion** for `table:year:province` → `409` if held. Direct payload writes take the *shared* form, so they cannot
+   interleave with a sync/mirror of that scope. `PLATFORM_LOCK_MODE=batch` (default, PgBouncer-safe): the registry lives in
+   the worker, and every write batch also takes a transaction-level advisory lock, so replicas cannot interleave inside
+   a batch (a duplicate run on another replica is allowed but harmless: idempotent upserts). `session` mode (direct
+   connection only): a session advisory lock on an autocommit connection for the whole run, other replicas get 409.
 6. **Read** the source in keyset pages (read-only role, statement timeout, breaker) → **validate every row**
    (`validation.validate_row`, in a worker thread: geometry parsing is CPU-bound) → stop if > 20% rejected.
 7. **Write** each valid page as one transaction (`INSERT … ON CONFLICT DO UPDATE … WHERE changed`), retry deadlocks /

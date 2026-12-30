@@ -18,9 +18,13 @@ schema/table names (#1), the role and PgBouncer mode (#2), `farmer_info` persona
 1. **Role.** Ask for a role with `SELECT, INSERT, UPDATE` (and `DELETE` only on the tables where deletes are allowed:
    not `rnr`, not `public_status_history`) on exactly the 10 tables, `USAGE` on the schema, **no `CREATE`**. The service
    never issues DDL.
-2. **Connection.** A direct (or session-pooled) connection: the advisory lock does not work through PgBouncer in
-   transaction mode. `PLATFORM_DSN=postgresql+asyncpg://role:***@host:5432/db`, `PLATFORM_SCHEMA=<their schema>`.
-   Keep `ALLOW_DB_WRITE` **unset or 0**.
+2. **Connection.** Through PgBouncer in transaction mode is supported (and is what the common database's applications
+   use): the service sends no startup parameters, keeps no prepared statements, and applies READ ONLY / timeouts at the start
+   of each transaction. `PLATFORM_DSN=postgresql+asyncpg://role:***@host:6432/db`, `PLATFORM_SCHEMA=<their schema>`; same for
+   `SOURCE_DSN` (the rice side). Keep `PLATFORM_LOCK_MODE=batch` (default). Use `session` only on a direct connection, where
+   it additionally makes a duplicate run on another replica answer 409. Keep `ALLOW_DB_WRITE` **unset or 0**.
+   The source role (`common_api`) can write, so read-only-ness comes from the service (`SET TRANSACTION READ ONLY` on every
+   source transaction), not from the role: ask for a SELECT-only role anyway if possible.
 3. **Preflight (read-only).**
    ```bash
    PLATFORM_DSN='…' PLATFORM_SCHEMA='…' .venv/bin/python scripts/check_platform_schema.py

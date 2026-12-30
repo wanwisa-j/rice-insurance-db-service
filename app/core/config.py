@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     max_body_bytes: int = 5 * 1024 * 1024
     max_payload_rows: int = 1000            # rows per direct upsert/insert/delete call
     max_geom_vertices: int = 100_000
+    province_whitelist: bool = True         # province_name must be one of the 77 Thai provinces (English variants are resolved)
     max_reject_ratio: float = 0.20          # a run whose rejected/read ratio exceeds this writes nothing
 
     # --- protecting the platform --------------------------------------------------------------------------
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     sync_max_batch_size: int = 2000
     sync_default_max_rows: int = 50_000     # rows per run; a run past this returns a cursor to resume from
     sync_hard_max_rows: int = 500_000
+    platform_lock_mode: str = "batch"       # batch = PgBouncer-safe (in-process run registry + xact lock per write batch); session = Postgres session advisory lock (direct connection only)
     max_delete_ratio: float = 0.20          # mirror mode refuses to delete more than this share of a scope
     max_concurrent_runs: int = 2            # sync runs per replica; excess waits, then gets 503 + Retry-After
     max_concurrent_payload_writes: int = 3  # direct payload writes per worker (each holds a lock + a write connection)

@@ -2,7 +2,7 @@
 
 Legend: **A** = automated, runs in `make test-all` (file given) · **S** = stress script (`scripts/stress_test.py`, results in
 [stress-results.md](stress-results.md)) · **P** = Postman / playground request (`postman/…`, `scripts/run_collection.py`) ·
-**GAP** = not covered. Counts today: 319 unit + 19 integration = 338 passing.
+**GAP** = not covered. Counts today: 341 unit + 26 integration = 367 passing.
 
 ## 1. Request validation (nothing is touched)
 
@@ -13,7 +13,8 @@ Legend: **A** = automated, runs in `make test-all` (file given) · **S** = stres
 | year rolls with the calendar (1 Jan 2027 accepts 2027) | accepted | A `test_year_rolls_with_the_calendar` |
 | province: SQL, NUL byte, newline, zero-width char, 500 chars, empty, number, list | 422 | A `TestProvince` · P |
 | province missing where required / given where the table has none | 422 | A · P |
-| **province spelled wrongly but made of valid characters** ("อ่างทองง") | currently passes validation and reads 0 rows: harmless, but a false "success" | **GAP** (no whitelist; needs the real naming, see open-questions #5) |
+| province spelled wrongly ("อ่างทองง", "กรุงเทพ", "Thailand") | 422 "not one of the 77 Thai provinces", no DB call | A `TestProvinceWhitelist` |
+| English variants (`ANG_THONG`, `ang thong`, `SUPHAN BURI`) | resolved to the Thai name; all 77 accepted | A |
 | unknown table / unknown field / bad `mode` / negative `max_rows` / `batch_size` 0 / huge | 404 / 422 | A · P |
 | forged or tampered cursor | 422 | A `TestCursor`, `test_api` · P |
 | broken JSON, JSON array, wrong content-type | 422 | A · P |
@@ -64,13 +65,17 @@ Legend: **A** = automated, runs in `make test-all` (file given) · **S** = stres
 | a replica killed under load: 0 failed requests | S chaos |
 | pool exhaustion → 503 `busy`, not a hang | A integration |
 | unexpected exception → 500 without leaking its message | A |
+| through PgBouncer (transaction pooling): all 10 tables sync and re-run unchanged; READ ONLY and timeouts follow every transaction; source read-only even for a role that can write; burst of mixed calls has no 5xx but 503 | A `test_pgbouncer` |
+| FK child before its registration (flood row without parent): refused by key, lands after the parent; delete of a parent with children refused per key, other keys still deleted | A `test_pgbouncer` |
 | failover mid-transaction, disk full, DB with very slow queries (not just down) | **GAP** |
 
 ## 5. Concurrency
 
 | Case | |
 |---|---|
-| same table+scope twice at once (two replicas) → one 409; real Postgres advisory lock | A integration |
+| same table+scope twice at once on one worker → one 409 | A |
+| same scope on two replicas, direct connection (`session` mode) → one 409; real Postgres advisory lock | A integration |
+| same scope on two replicas behind PgBouncer (`batch` mode): both finish, every row inserted exactly once, re-run unchanged | A `test_pgbouncer` |
 | payload write while a sync/mirror of that scope runs → 409; payload writers coexist | A |
 | lock held in an autocommit session (not killed by the 60 s idle-in-transaction timeout) | A integration |
 | bulkhead caps concurrent runs/writes per worker, queues then 503 + Retry-After, releases on error | A |

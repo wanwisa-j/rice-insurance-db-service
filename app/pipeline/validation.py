@@ -24,6 +24,7 @@ from shapely.geometry.base import BaseGeometry
 
 from app.common.errors import InvalidRequest
 from app.core.config import BANGKOK, Settings, max_allowed_year, today_bangkok
+from app.pipeline.provinces import canonical_province
 from app.pipeline.spec import Col, TableSpec
 
 MIN_DATE = date(2000, 1, 1)
@@ -31,7 +32,7 @@ THAILAND_BBOX = (97.0, 5.0, 106.0, 21.0)       # lon_min, lat_min, lon_max, lat_
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏  ﻿]")
 _POLYGONAL = {"Polygon", "MultiPolygon"}
 MAX_WKT_CHARS = 2_000_000
-_PROVINCE = re.compile(r"[฀-๿A-Za-z0-9 ().\-]{1,100}")
+_PROVINCE = re.compile(r"[฀-๿A-Za-z0-9 ()._\-]{1,100}")
 
 
 class RowRejected(ValueError):
@@ -61,12 +62,19 @@ def validate_year(value: Any, settings: Settings, *, today: date | None = None) 
     return s
 
 
-def validate_province(value: Any) -> str:
+def validate_province(value: Any, settings: Settings | None = None) -> str:
+    """Charset/length always; with ``settings.province_whitelist`` the name must also be one of the 77 Thai provinces
+    (English variants such as KHON_KAEN are resolved to the Thai name, like common-db-service does)."""
     if not isinstance(value, str):
         raise InvalidRequest("province_name must be a string")
     s = unicodedata.normalize("NFC", value).strip()
     if not _PROVINCE.fullmatch(s):
         raise InvalidRequest("province_name has unsupported characters or length (1-100 Thai/Latin letters, digits, space, ().-)")
+    if settings is not None and settings.province_whitelist:
+        canon = canonical_province(s)
+        if canon is None:
+            raise InvalidRequest("province_name is not one of the 77 Thai provinces (check the spelling; English names such as KHON_KAEN are accepted)")
+        return canon
     return s
 
 

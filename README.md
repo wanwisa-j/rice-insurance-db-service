@@ -25,11 +25,11 @@ so that a problem on our side, or a strange request, can never reach the platfor
 make venv                # .venv with test dependencies
 make mock-up seed        # the two mock databases + 1500 plots x 3 provinces x 2 years (1% deliberately dirty rows)
 make up N=3              # API x3 replicas behind nginx on http://localhost:18080
-make test-all            # 338 tests: unit (no DB) + integration (against the mock DBs; fails if they are down)
+make test-all            # 367 tests: unit (no DB) + integration (against the mock DBs; fails if they are down)
 make smoke               # which replica answered?
 ```
 
-Ports are deliberately unusual because the server is shared: rice DB `55432`, platform DB `55433`, load balancer `18080`.
+Ports are deliberately unusual because the server is shared: rice DB `55432`, platform DB `55433` (direct), their PgBouncers `56432` / `56433` (the service uses these, like production), load balancer `18080`.
 Mock credentials are in [deploy/docker-compose.yml](deploy/docker-compose.yml) and `.env.example`; real ones never go in git.
 
 Try it:
@@ -79,7 +79,9 @@ table is one entry there plus its DDL.
 | Rice DB down or slow | read-only role, statement timeout, circuit breaker; no row is written (a write run has already taken its advisory lock on the platform, which is released on failure) | `source_reader`, `resilience` |
 | Platform down or slow | breaker, pool timeout, lock timeout, bounded retry with jitter; 503 + `Retry-After` | `platform_writer` |
 | One bad row sinks a batch | on CHECK/FK/type errors the batch is replayed row by row; good rows land | `_execute_rowwise` |
-| Same scope synced twice at once (two replicas), or a payload write during a sync/mirror | Postgres advisory lock per table+scope (exclusive for sync, shared for payload writes; autocommit session so it survives long runs) → 409 | `advisory_lock` |
+| Same scope synced twice at once, or a payload write during a sync/mirror | exclusive/shared lock per table+scope → 409. Default `batch` mode (PgBouncer-safe): registry inside the worker + a transaction-level Postgres advisory lock per write batch, so other replicas cannot interleave inside a batch. `session` mode (direct connection only): one session advisory lock per run, other replicas get 409 | `advisory_lock`, `_xact_lock` |
+| Misspelt province ("อ่างทองง") | must be one of the 77 Thai provinces; English variants (`KHON_KAEN`) resolve to the Thai name; a typo is a 422, not a silent 0-row success | `provinces.py`, `validate_province` |
+| Works behind PgBouncer (transaction pooling), as the common database's applications do | no startup parameters, no prepared-statement cache, READ ONLY and timeouts set per transaction | `core/db.py` |
 | Bad rows slowing everyone | validation runs in a worker thread, off the event loop | `IngestService` |
 | Auth | token required for every `ENV` except `local` / `test` (a typo like `ENV=prod` does not open the API) | `Settings.auth_required` |
 | Personal data in logs / errors | `hide_parameters=True` on both engines; reject reasons carry keys and fixed phrases only | `core/db.py`, `platform_writer._short` |
@@ -102,7 +104,7 @@ app/pipeline/      tables.py (specs) · validation.py · source_reader.py · pla
 app/core/          config · db engines · resilience (breaker, bulkhead, rate limit) · gate · metrics · middleware
 mock_db/           DDL for both mock databases (source permissive and dirty; platform strict, partitioned, least-privilege)
 scripts/           seed_source.py · load_test.py · stress_test.py · check_platform_schema.py · gen_postman.py · run_collection.py
-tests/unit         319 tests, no database      tests/integration   19 tests on the mock DBs
+tests/unit         341 tests, no database      tests/integration   26 tests on the mock DBs (direct and through PgBouncer)
 playground/        index.html: the no-install request runner served by nginx at /playground/
 deploy/            Dockerfile · compose (2 DBs + replicas + nginx) · nginx confs
 docs/              architecture · load-balancing · stress-results · test-cases · testing · going-live · open-questions
