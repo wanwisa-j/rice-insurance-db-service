@@ -9,8 +9,12 @@ Things the scaffold had to assume. Each one is a decision for the platform owner
    as in production (common-db-prod does this for `common_api`: SELECT+INSERT, REVOKE UPDATE/DELETE incl. partitions).
    *Answered by reading common-db-prod:* applications connect through PgBouncer (`127.0.0.1:6432`, transaction pooling,
    role `common_api`); the service is now built for that (`PLATFORM_LOCK_MODE=batch`, no startup parameters, no prepared
-   statements). Still to ask: is the platform DB the same PostgreSQL instance as common_services or a separate one, and
-   since PgBouncer listens on 127.0.0.1 only, the service must run on that host (or be given a reachable port).
+   statements). *User, 2026-12-30:* the platform DB is a **separate** database (not fully sure, wait and see).
+   How common-db-service reaches the rice DB: it does NOT open a port. It joins the external docker network
+   `common_services_network` and connects to the container `common_services_pgbouncer:5432` (`USE_PGBOUNCER=true`,
+   `ssl=False`, `statement_cache_size=0`); PgBouncer's host port is bound to 127.0.0.1 only. This service can do the same for
+   the source side. The platform side is open: ask where it lives, how it is reached (same docker network, or a host:port
+   with TLS) and who opens the firewall.
 3. **Personal data.** `farmer_info` carries national id, name and address (`pii: true` in `GET /tables`). Should the
    platform receive it at all, masked, or hashed? Until decided the service keeps values out of logs (`hide_parameters`)
    and out of reject/refusal reasons (keys and fixed phrases only), but it *does* copy it.
@@ -18,7 +22,7 @@ Things the scaffold had to assume. Each one is a decision for the platform owner
    Does the platform want hard deletes, soft deletes, or "flood/registration exit" flags (as drought does)?
 5. **Province name format.** *Answered by reading common-db-prod / common-db-service:* the tables store the **Thai** name
    (adm1_th); the API also resolves English variants (`KHON_KAEN`, `KHONKAEN`). The service now does the same and refuses
-   anything that is not one of the 77 (`PROVINCE_WHITELIST=false` turns it off). Still to confirm: the platform stores Thai too.
+   anything that is not one of the 77 (`PROVINCE_WHITELIST=false` turns it off). *User, 2026-12-30:* the platform uses the same names.
 6. **Who calls it and when.** Assumed: Dagster after each pipeline step (and ops by hand), one call per
    table × year × province per day, delta semantics. Initial loads (millions of rows) need a COPY path, not `/sync`.
 7. **Auth.** One shared `X-Service-Token` like common-db-service. Per-caller tokens or mTLS if the platform wants to
